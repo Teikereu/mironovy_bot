@@ -8,6 +8,11 @@ const commands = [
     .setDMPermission(false)
     .toJSON(),
   new SlashCommandBuilder()
+    .setName("заявки-панель-новая")
+    .setDescription("Отправить НОВУЮ панель подачи заявки в семью")
+    .setDMPermission(false)
+    .toJSON(),
+  new SlashCommandBuilder()
     .setName("заявки-список")
     .setDescription("Показать активные заявки в семью")
     .setDMPermission(false)
