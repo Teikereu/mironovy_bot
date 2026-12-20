@@ -780,32 +780,25 @@ async function handleApplicationStepOne(interaction) {
 }
 
 async function handleApplicationStepTwo(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
   const pending = pendingApplications.get(interaction.user.id);
 
   if (!pending) {
-    await interaction.reply({
-      content: "Анкета устарела. Нажми «Подать заявку» и заполни её заново.",
-      flags: MessageFlags.Ephemeral
-    });
+    await interaction.editReply("Анкета устарела. Нажми «Подать заявку» и заполни её заново.");
     return;
   }
 
   const existing = store.findActiveApplicationByUser(interaction.user.id);
   if (existing) {
     pendingApplications.delete(interaction.user.id);
-    await interaction.reply({
-      content: "У вас уже есть открытая заявка. Дождитесь решения состава семьи.",
-      flags: MessageFlags.Ephemeral
-    });
+    await interaction.editReply("У вас уже есть открытая заявка. Дождитесь решения состава семьи.");
     return;
   }
 
   const reviewChannel = await getReviewChannel(interaction.guild);
   if (!reviewChannel) {
-    await interaction.reply({
-      content: "Не найден канал для заявок. Проверьте `APPLICATION_CHANNEL_ID` в `.env` и права бота на этот канал.",
-      flags: MessageFlags.Ephemeral
-    });
+    await interaction.editReply("Не найден канал для заявок. Проверьте `APPLICATION_CHANNEL_ID` в `.env` и права бота на этот канал.");
     return;
   }
 
@@ -829,10 +822,7 @@ async function handleApplicationStepTwo(interaction) {
   });
 
   if (!message) {
-    await interaction.reply({
-      content: "Не удалось отправить заявку в канал рассмотрения. Напишите администрации.",
-      flags: MessageFlags.Ephemeral
-    });
+    await interaction.editReply("Не удалось отправить заявку в канал рассмотрения. Напишите администрации.");
     return;
   }
 
@@ -846,12 +836,9 @@ async function handleApplicationStepTwo(interaction) {
   }
 
   const dmSent = await sendCandidateMessage(interaction.user.id, candidateEmbed("submitted", application));
-  await interaction.reply({
-    content: dmSent
-      ? "Заявка отправлена составу семьи. Ожидайте решения."
-      : "Заявка отправлена составу семьи. Не удалось написать вам в ЛС — проверьте настройки приватности Discord.",
-    flags: MessageFlags.Ephemeral
-  });
+  await interaction.editReply(dmSent
+    ? "Заявка отправлена составу семьи. Ожидайте решения."
+    : "Заявка отправлена составу семьи. Не удалось написать вам в ЛС — проверьте настройки приватности Discord.");
 }
 
 async function handleTake(interaction) {
