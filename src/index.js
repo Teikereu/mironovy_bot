@@ -162,6 +162,8 @@ function quotedAnswer(text) {
 const ids = {
   panelOpen: "mrf_application_open",
   modalSubmit: "mrf_application_submit",
+  modalContinue: "mrf_application_continue",
+  modalReason: "mrf_application_reason",
   take: "mrf_application_take:",
   accept: "mrf_application_accept:",
   reject: "mrf_application_reject:",
@@ -254,10 +256,12 @@ function panelButtons() {
   ];
 }
 
+const pendingApplications = new Map();
+
 function applicationModal() {
   const modal = new ModalBuilder()
     .setCustomId(ids.modalSubmit)
-    .setTitle(`Заявка в ${FAMILY_NAME}`);
+    .setTitle(`Заявка в ${FAMILY_NAME} · шаг 1/2`);
 
   const nickname = new TextInputBuilder()
     .setCustomId("nickname")
@@ -267,20 +271,20 @@ function applicationModal() {
     .setMaxLength(40)
     .setRequired(true);
 
-  const age = new TextInputBuilder()
-    .setCustomId("age")
-    .setLabel("Возраст")
-    .setStyle(TextInputStyle.Short)
-    .setMinLength(1)
-    .setMaxLength(20)
-    .setRequired(true);
-
   const staticId = new TextInputBuilder()
     .setCustomId("staticId")
     .setLabel("Статический ID")
     .setStyle(TextInputStyle.Short)
     .setMinLength(1)
     .setMaxLength(10)
+    .setRequired(true);
+
+  const age = new TextInputBuilder()
+    .setCustomId("age")
+    .setLabel("Возраст")
+    .setStyle(TextInputStyle.Short)
+    .setMinLength(1)
+    .setMaxLength(20)
     .setRequired(true);
 
   const online = new TextInputBuilder()
@@ -299,6 +303,20 @@ function applicationModal() {
     .setMaxLength(300)
     .setRequired(true);
 
+  return modal.addComponents(
+    new ActionRowBuilder().addComponents(nickname),
+    new ActionRowBuilder().addComponents(staticId),
+    new ActionRowBuilder().addComponents(age),
+    new ActionRowBuilder().addComponents(online),
+    new ActionRowBuilder().addComponents(experience)
+  );
+}
+
+function reasonModal() {
+  const modal = new ModalBuilder()
+    .setCustomId(ids.modalReason)
+    .setTitle(`Заявка в ${FAMILY_NAME} · шаг 2/2`);
+
   const reason = new TextInputBuilder()
     .setCustomId("reason")
     .setLabel("Почему именно мы?")
@@ -307,14 +325,19 @@ function applicationModal() {
     .setMaxLength(300)
     .setRequired(true);
 
-  return modal.addComponents(
-    new ActionRowBuilder().addComponents(nickname),
-    new ActionRowBuilder().addComponents(staticId),
-    new ActionRowBuilder().addComponents(age),
-    new ActionRowBuilder().addComponents(online),
-    new ActionRowBuilder().addComponents(experience),
-    new ActionRowBuilder().addComponents(reason)
-  );
+  return modal.addComponents(new ActionRowBuilder().addComponents(reason));
+}
+
+function applicationReasonComponents(userId) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`${ids.modalContinue}${userId}`)
+        .setLabel("Заполнить «Почему именно мы?»")
+        .setEmoji("📝")
+        .setStyle(ButtonStyle.Primary)
+    )
+  ];
 }
 
 function applicationEmbed(application, user = null) {
@@ -729,18 +752,13 @@ async function deleteTicketChannel(guild, application, reason) {
     .catch((error) => log.warn(`Не удалось удалить тикет: ${error.message}`));
 }
 
-async function handleApplicationSubmit(interaction) {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
+async function handleApplicationStepOne(interaction) {
   const existing = store.findActiveApplicationByUser(interaction.user.id);
   if (existing) {
-    await interaction.editReply("У вас уже есть открытая заявка. Дождитесь решения состава семьи.");
-    return;
-  }
-
-  const reviewChannel = await getReviewChannel(interaction.guild);
-  if (!reviewChannel) {
-    await interaction.editReply("Не найден канал для заявок. Проверьте `APPLICATION_CHANNEL_ID` в `.env` и права бота на этот канал.");
+    await interaction.reply({
+      content: "У вас уже есть открытая заявка. Дождитесь решения состава семьи.",
+      flags: MessageFlags.Ephemeral
+    });
     return;
   }
 
@@ -749,9 +767,54 @@ async function handleApplicationSubmit(interaction) {
     staticId: interaction.fields.getTextInputValue("staticId").trim(),
     age: interaction.fields.getTextInputValue("age").trim(),
     online: interaction.fields.getTextInputValue("online").trim(),
-    experience: interaction.fields.getTextInputValue("experience").trim(),
+    experience: interaction.fields.getTextInputValue("experience").trim()
+  };
+
+  pendingApplications.set(interaction.user.id, { answers, createdAt: Date.now() });
+
+  await interaction.reply({
+    content: "Шаг 1 из 2 готов. Нажми кнопку ниже, чтобы заполнить последний пункт — «Почему именно мы?».",
+    components: applicationReasonComponents(interaction.user.id),
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+async function handleApplicationStepTwo(interaction) {
+  const pending = pendingApplications.get(interaction.user.id);
+
+  if (!pending) {
+    await interaction.reply({
+      content: "Анкета устарела. Нажми «Подать заявку» и заполни её заново.",
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  const existing = store.findActiveApplicationByUser(interaction.user.id);
+  if (existing) {
+    pendingApplications.delete(interaction.user.id);
+    await interaction.reply({
+      content: "У вас уже есть открытая заявка. Дождитесь решения состава семьи.",
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  const reviewChannel = await getReviewChannel(interaction.guild);
+  if (!reviewChannel) {
+    await interaction.reply({
+      content: "Не найден канал для заявок. Проверьте `APPLICATION_CHANNEL_ID` в `.env` и права бота на этот канал.",
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  const answers = {
+    ...pending.answers,
     reason: interaction.fields.getTextInputValue("reason").trim()
   };
+
+  pendingApplications.delete(interaction.user.id);
 
   const application = store.createApplication(interaction.user.id, answers);
 
@@ -766,7 +829,10 @@ async function handleApplicationSubmit(interaction) {
   });
 
   if (!message) {
-    await interaction.editReply("Не удалось отправить заявку в канал рассмотрения. Напишите администрации.");
+    await interaction.reply({
+      content: "Не удалось отправить заявку в канал рассмотрения. Напишите администрации.",
+      flags: MessageFlags.Ephemeral
+    });
     return;
   }
 
@@ -780,9 +846,12 @@ async function handleApplicationSubmit(interaction) {
   }
 
   const dmSent = await sendCandidateMessage(interaction.user.id, candidateEmbed("submitted", application));
-  await interaction.editReply(dmSent
-    ? "Заявка отправлена составу семьи. Ожидайте решения."
-    : "Заявка отправлена составу семьи. Не удалось написать вам в ЛС — проверьте настройки приватности Discord.");
+  await interaction.reply({
+    content: dmSent
+      ? "Заявка отправлена составу семьи. Ожидайте решения."
+      : "Заявка отправлена составу семьи. Не удалось написать вам в ЛС — проверьте настройки приватности Discord.",
+    flags: MessageFlags.Ephemeral
+  });
 }
 
 async function handleTake(interaction) {
@@ -1029,6 +1098,22 @@ client.on(Events.InteractionCreate, async (interaction) => {
         return;
       }
 
+      if (interaction.customId.startsWith(ids.modalContinue)) {
+        const userId = interaction.customId.slice(ids.modalContinue.length);
+        if (userId !== interaction.user.id) {
+          await interaction.reply({ content: "Эта кнопка не для тебя — нажми «Подать заявку» заново.", flags: MessageFlags.Ephemeral });
+          return;
+        }
+
+        if (!pendingApplications.has(interaction.user.id)) {
+          await interaction.reply({ content: "Анкета устарела. Нажми «Подать заявку» и заполни её заново.", flags: MessageFlags.Ephemeral });
+          return;
+        }
+
+        await interaction.showModal(reasonModal());
+        return;
+      }
+
       if (interaction.customId.startsWith(ids.take)) {
         await handleTake(interaction);
         return;
@@ -1052,7 +1137,12 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
     if (interaction.isModalSubmit() && interaction.customId === ids.modalSubmit) {
-      await handleApplicationSubmit(interaction);
+      await handleApplicationStepOne(interaction);
+      return;
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId === ids.modalReason) {
+      await handleApplicationStepTwo(interaction);
     }
   } catch (error) {
     log.error(`Ошибка обработки взаимодействия: ${error.message}`);
