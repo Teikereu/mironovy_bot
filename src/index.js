@@ -1,4 +1,4 @@
-const {
+﻿const {
   Client,
   GatewayIntentBits,
   Partials,
@@ -23,6 +23,7 @@ const config = require("./config");
 const store = require("./storage");
 const log = require("./logger");
 const singleInstance = require("./single-instance");
+const { buildFamilyNick } = require("./naming");
 
 const lock = singleInstance.acquire();
 if (!lock.ok) {
@@ -274,6 +275,14 @@ function applicationModal() {
     .setMaxLength(20)
     .setRequired(true);
 
+  const staticId = new TextInputBuilder()
+    .setCustomId("staticId")
+    .setLabel("Статический ID")
+    .setStyle(TextInputStyle.Short)
+    .setMinLength(1)
+    .setMaxLength(10)
+    .setRequired(true);
+
   const online = new TextInputBuilder()
     .setCustomId("online")
     .setLabel("Сколько времени готов уделять?")
@@ -287,7 +296,7 @@ function applicationModal() {
     .setLabel("Опыт / прошлые семьи")
     .setStyle(TextInputStyle.Paragraph)
     .setMinLength(5)
-    .setMaxLength(500)
+    .setMaxLength(300)
     .setRequired(true);
 
   const reason = new TextInputBuilder()
@@ -295,11 +304,12 @@ function applicationModal() {
     .setLabel("Почему именно мы?")
     .setStyle(TextInputStyle.Paragraph)
     .setMinLength(10)
-    .setMaxLength(700)
+    .setMaxLength(300)
     .setRequired(true);
 
   return modal.addComponents(
     new ActionRowBuilder().addComponents(nickname),
+    new ActionRowBuilder().addComponents(staticId),
     new ActionRowBuilder().addComponents(age),
     new ActionRowBuilder().addComponents(online),
     new ActionRowBuilder().addComponents(experience),
@@ -345,6 +355,7 @@ function applicationEmbed(application, user = null) {
     ].join("\n"))
     .addFields(
       { name: "🧑 Ник / имя", value: quotedAnswer(answers.nickname), inline: true },
+      { name: "🆔 Статический ID", value: quotedAnswer(answers.staticId), inline: true },
       { name: "🎂 Возраст", value: quotedAnswer(answers.age), inline: true },
       { name: "🕒 Онлайн", value: quotedAnswer(answers.online), inline: true },
       { name: "📜 Опыт / прошлые семьи", value: quotedAnswer(answers.experience) },
@@ -410,7 +421,7 @@ function reviewButtons(application) {
   ];
 }
 
-function candidateEmbed(type, application, reviewer = null) {
+function candidateEmbed(type, application, reviewer = null, extras = {}) {
   const number = applicationNumber(application);
   const dateText = formatDate(application.closedAt || application.createdAt);
   const footer = [FAMILY_NAME, `заявка #${number}`, dateText].filter(Boolean).join(" • ");
@@ -452,6 +463,7 @@ function candidateEmbed(type, application, reviewer = null) {
   }
 
   if (type === "accepted") {
+    const nick = extras.nick;
     return embed
       .setColor(COLORS.success)
       .setTitle("🎉 Добро пожаловать в семью")
@@ -459,9 +471,11 @@ function candidateEmbed(type, application, reviewer = null) {
         "Здравствуйте! Мы рассмотрели вашу заявку и приняли вас в семью «Мироновы».",
         "",
         EMBED_DIVIDER,
+        "**Ваш ник на сервере:**",
+        nick ? `\`${nick}\`` : "`Ник в игре | Статик`",
+        "",
         "**Что сделать сейчас:**",
-        "• сменить ник по форме `Ник в игре | Статик`;",
-        "• пример: `Алексей Миронов | 128391`;",
+        "• проверить, что ник стоит именно такой;",
         "• заглянуть в чат семьи и поздороваться.",
         "",
         "_Если что-то непонятно — напишите составу, поможем._"
@@ -552,7 +566,7 @@ async function applicationPayload(application, user = null) {
       });
 
       return {
-        files: [new AttachmentBuilder(buffer, { name: `zayavka-${applicationNumber(application)}.png` })],
+        files: [new AttachmentBuilder(buffer, { name: `zayavka-${applicationNumber(application)}.jpg` })],
         embeds: []
       };
     } catch (error) {
@@ -732,6 +746,7 @@ async function handleApplicationSubmit(interaction) {
 
   const answers = {
     nickname: interaction.fields.getTextInputValue("nickname").trim(),
+    staticId: interaction.fields.getTextInputValue("staticId").trim(),
     age: interaction.fields.getTextInputValue("age").trim(),
     online: interaction.fields.getTextInputValue("online").trim(),
     experience: interaction.fields.getTextInputValue("experience").trim(),
@@ -839,6 +854,7 @@ async function handleDecision(interaction, status) {
   log.info(`Заявка #${updated.number} — ${status}, решение: ${interaction.user.tag}`);
 
   let roleNote = "";
+  let familyNick = null;
   const rolesToAdd = config.familyRoleIds || [];
   if (status === "accepted" && rolesToAdd.length && isSnowflake(application.userId)) {
     const member = await interaction.guild.members.fetch(application.userId).catch(() => null);
@@ -879,6 +895,21 @@ async function handleDecision(interaction, status) {
           log.info(`Роль гостя снята с ${member.user.tag}`);
         }
       }
+
+      familyNick = buildFamilyNick(updated);
+
+      if (familyNick && familyNick.nick) {
+        const renamed = await member.setNickname(familyNick.nick, `Заявка #${updated.number}: принят в семью`).catch((error) => {
+          log.warn(`Не удалось сменить ник ${member.user.tag}: ${error.message}`);
+          return null;
+        });
+
+        if (!renamed) {
+          roleNote += ` Не удалось сменить ник на «${familyNick.nick}» — проверьте право «Управлять никнеймами» и позицию роли.`;
+        } else {
+          log.info(`Ник изменён: ${member.user.tag} → ${familyNick.nick}`);
+        }
+      }
     }
   }
 
@@ -890,7 +921,7 @@ async function handleDecision(interaction, status) {
   await refreshApplicationMessage(updated);
   await deleteTicketChannel(interaction.guild, updated, DECISION_LABELS[status] || status);
 
-  const dmSent = await sendCandidateMessage(application.userId, candidateEmbed(status, updated, interaction.user));
+  const dmSent = await sendCandidateMessage(application.userId, candidateEmbed(status, updated, interaction.user, { nick: familyNick?.nick }));
   if (dmSent === false) {
     await interaction.followUp({
       content: `<@${application.userId}> не получил сообщение в ЛС — скорее всего, закрыты личные сообщения от участников сервера.${roleNote}`,
