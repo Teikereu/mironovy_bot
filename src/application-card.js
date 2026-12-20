@@ -300,7 +300,7 @@ async function renderApplicationCard({ application, user = null, familyName = "�
 
   const tiles = [
     { label: "Возраст", value: String(answers.age || "—").trim() },
-    { label: "Онлайн", value: String(answers.online || "—").trim() },
+    { label: "Статический ID", value: String(answers.staticId || "—").trim() },
     { label: "Ник в игре", value: String(answers.nickname || "—").trim() }
   ];
 
@@ -319,11 +319,25 @@ async function renderApplicationCard({ application, user = null, familyName = "�
     return { ...block, lines, boxHeight: 18 + lines.length * 30 + 18 };
   });
 
+  let familyNick = null;
+  try {
+    const naming = require("./naming");
+    familyNick = naming.buildFamilyNick(application);
+  } catch (error) {
+    familyNick = null;
+  }
+
+  const nickBoxHeight = 64;
   const headerTop = 30;
   const avatarSize = 96;
   const tilesTop = headerTop + avatarSize + 26;
 
   let cursor = tilesTop + tileHeight;
+
+  if (familyNick && familyNick.nick) {
+    const nickBoxTop = cursor + 20;
+    cursor = nickBoxTop + nickBoxHeight;
+  }
 
   const blockOffsets = blocks.map((block) => {
     cursor += 24;
@@ -479,9 +493,33 @@ async function renderApplicationCard({ application, user = null, familyName = "�
     });
   });
 
+  if (familyNick && familyNick.nick) {
+    const nickBoxY = tilesTop + tileHeight + 20;
+
+    drawRoundedRect(ctx, CONTENT_X, nickBoxY, CONTENT_WIDTH, nickBoxHeight, 14);
+    ctx.fillStyle = COLORS.boxBg;
+    ctx.fill();
+    ctx.strokeStyle = COLORS.boxBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const nickAccent = ctx.createLinearGradient(CONTENT_X, nickBoxY, CONTENT_X, nickBoxY + nickBoxHeight);
+    nickAccent.addColorStop(0, "rgba(240,246,252,0.55)");
+    nickAccent.addColorStop(1, "rgba(240,246,252,0)");
+    ctx.fillStyle = nickAccent;
+    ctx.fillRect(CONTENT_X + 1, nickBoxY + 12, 2, nickBoxHeight - 24);
+
+    ctx.font = FONTS.label;
+    ctx.fillStyle = COLORS.label;
+    drawTracked(ctx, "НИК ПОСЛЕ ПРИНЯТИЯ", CONTENT_X + 20, nickBoxY + 12, 1.6);
+
+    ctx.font = FONTS.value;
+    ctx.fillStyle = COLORS.value;
+    ctx.fillText(familyNick.nick, CONTENT_X + 20, nickBoxY + 12 + 14 + 6);
+  }
+
   blocks.forEach((block, index) => {
     const { labelY, boxTop } = blockOffsets[index];
-
     ctx.font = FONTS.label;
     ctx.fillStyle = COLORS.label;
     drawTracked(ctx, block.label.toUpperCase(), CONTENT_X, labelY, 1.6);
