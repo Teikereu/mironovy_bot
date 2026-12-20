@@ -160,7 +160,8 @@ function quotedAnswer(text) {
 }
 
 const ids = {
-  panelOpen: "mrf_application_open",
+  panelOpen: "mrf_application_open_v2",
+  panelOpenLegacy: "mrf_application_open",
   modalSubmit: "mrf_application_submit",
   modalContinue: "mrf_application_continue",
   modalReason: "mrf_application_reason",
@@ -997,6 +998,22 @@ async function handlePanelCommand(interaction) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   log.info(`Панель: interaction=${interaction.id} канал=${interaction.channelId}`);
 
+  let disabledOld = 0;
+  try {
+    const history = await interaction.channel.messages.fetch({ limit: 50 });
+    for (const msg of history.values()) {
+      const flat = (msg.components || []).flatMap((row) => row.components || []);
+      const isOldPanel = flat.some((c) => c.custom_id === ids.panelOpenLegacy || c.custom_id === ids.panelOpen);
+      if (isOldPanel && msg.author?.id === client.user.id) {
+        await msg.edit({ components: [] }).catch(() => null);
+        disabledOld += 1;
+      }
+    }
+  } catch (error) {
+    log.warn(`Не удалось убрать кнопки со старых панелей: ${error.message}`);
+  }
+  log.info(`Старых панелей отключено: ${disabledOld}`);
+
   const sent = await interaction.channel.send({
     embeds: [panelEmbed()],
     components: panelButtons(),
@@ -1064,9 +1081,10 @@ client.once(Events.ClientReady, async (readyClient) => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
+  log.info(`Взаимодействие: type=${interaction.type} id=${interaction.id} customId=${interaction.customId || interaction.commandName || ""}`);
   try {
     if (interaction.isChatInputCommand()) {
-      if (interaction.commandName === "заявки-панель") {
+      if (interaction.commandName === "заявки-панель-новая" || interaction.commandName === "заявки-панель") {
         await handlePanelCommand(interaction);
         return;
       }
@@ -1080,8 +1098,15 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
     if (interaction.isButton()) {
-      if (interaction.customId === ids.panelOpen) {
-        await interaction.showModal(applicationModal());
+      if (interaction.customId === ids.panelOpen || interaction.customId === ids.panelOpenLegacy) {
+        const __modal = applicationModal();
+        log.info(`Открываю модалку: title=${__modal.toJSON().title} fields=${__modal.toJSON().components.length} id=${interaction.id}`);
+        try {
+          await interaction.showModal(__modal);
+        } catch (error) {
+          log.error(`showModal упал: code=${error.code} http=${error.httpStatus} message=${error.message}`);
+          throw error;
+        }
         return;
       }
 
@@ -1132,7 +1157,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       await handleApplicationStepTwo(interaction);
     }
   } catch (error) {
-    log.error(`Ошибка обработки взаимодействия: ${error.message}`);
+    log.error(`Ошибка обработки взаимодействия: ${error.message} (type=${interaction.type} id=${interaction.id} customId=${interaction.customId || interaction.commandName || ""})`);
 
     const payload = { content: "Произошла ошибка. Попробуйте ещё раз или напишите администрации.", flags: MessageFlags.Ephemeral };
     if (interaction.isRepliable()) {
